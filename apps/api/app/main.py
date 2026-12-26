@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import yaml
@@ -10,23 +13,88 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import repo_root, settings
 from .db import db_session, get_state, init_db, set_state
 from .guardrails import GuardrailConfig
+from .mcp_studio import http_app, mcp
 from .mcp_tools import TOOL_SCHEMAS
 from .policy import load_default_policies, parse_policies
 from .presets import DEFAULT_WORKFLOW, PRESET_EMAILS, WORKFLOW_TEMPLATES
 from .workflow import StudioRuntime
 
-app = FastAPI(title="AgentCore Studio", version="1.0.0")
+
+class McpHttpGateway:
+    """Rebuildable ASGI wrapper so TestClient and process restarts can rerun MCP."""
+
+    def __init__(self) -> None:
+        self.inner = http_app()
+
+    def rebuild(self) -> None:
+        self.inner = http_app()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self.inner(scope, receive, send)
+
+
+MCP_HTTP_APP = McpHttpGateway()
+
+
+class McpBearerAuthMiddleware:
+    """Optional Bearer protection for the Streamable HTTP MCP endpoint."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path") or ""
+            if path == "/mcp" or path.startswith("/mcp/"):
+                expected = os.environ.get("MCP_API_KEY", "").strip()
+                if expected:
+                    headers = {
+                        key.decode("latin1").lower(): value.decode("latin1")
+                        for key, value in scope.get("headers") or []
+                    }
+                    auth = headers.get("authorization", "")
+                    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+                    if token != expected:
+                        body = b'{"error":"unauthorized","detail":"MCP_API_KEY required"}'
+                        await send(
+                            {
+                                "type": "http.response.start",
+                                "status": 401,
+                                "headers": [
+                                    (b"content-type", b"application/json"),
+                                    (b"www-authenticate", b"Bearer"),
+                                    (b"content-length", str(len(body)).encode("ascii")),
+                                ],
+                            }
+                        )
+                        await send({"type": "http.response.body", "body": body})
+                        return
+        await self.app(scope, receive, send)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    _startup()
+    MCP_HTTP_APP.rebuild()
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="AgentCore Studio", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list + ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
 )
+app.add_middleware(McpBearerAuthMiddleware)
 
 
 class EmailIn(BaseModel):
@@ -60,7 +128,6 @@ class WorkflowUpdate(BaseModel):
     workflow: dict[str, Any]
 
 
-@app.on_event("startup")
 def _startup() -> None:
     init_db()
     with db_session() as conn:
@@ -300,8 +367,9 @@ def download_bundle() -> StreamingResponse:
     )
 
 
-@app.post("/mcp")
-def mcp_rpc(payload: dict[str, Any]) -> dict[str, Any]:
+@app.post("/api/gateway/mcp")
+def gateway_mcp_rpc(payload: dict[str, Any]) -> dict[str, Any]:
+    """Legacy JSON-RPC shim for the local Mock Org DB gateway tools."""
     method = payload.get("method")
     req_id = payload.get("id")
     if method == "tools/list":
@@ -330,8 +398,32 @@ def mcp_rpc(payload: dict[str, Any]) -> dict[str, Any]:
     raise HTTPException(400, f"unsupported method {method}")
 
 
+@app.get("/api/mcp/info")
+def mcp_info() -> dict[str, Any]:
+    public_url = os.environ.get("AGENTCORE_PUBLIC_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    return {
+        "name": "AgentCore Studio",
+        "stdio_command": "scripts/run-mcp-stdio.sh",
+        "stdio_module": "python -m apps.api.mcp_server",
+        "http_url": f"{public_url}/mcp",
+        "auth": "bearer" if os.environ.get("MCP_API_KEY", "").strip() else "none",
+        "tools": [
+            "list_email_scenarios",
+            "run_email_workflow",
+            "list_approvals",
+            "decide_approval",
+            "test_cedar_policy",
+            "run_evals",
+        ],
+    }
+
+
 @app.post("/api/reset")
 def reset() -> dict[str, Any]:
     init_db(reset=True)
     _startup()
     return {"ok": True}
+
+
+# Mount last so Studio REST routes stay reachable. Streamable HTTP lives at /mcp.
+app.mount("/", MCP_HTTP_APP)

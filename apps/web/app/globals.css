@@ -4,12 +4,16 @@
 
 :root {
   color-scheme: dark;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 html,
 body {
+  min-height: 100%;
   background: #0b0d10;
   color: #e8edf5;
+  font-family: var(--font-sans);
 }
 
 * {
@@ -24,7 +28,24 @@ select {
   color: #e8edf5;
 }
 
+textarea:focus,
+input:focus,
+select:focus {
+  outline: 2px solid rgba(61, 214, 198, 0.35);
+  outline-offset: 1px;
+}
+
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.studio-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: #2a3140;
+  border-radius: 999px;
 }

@@ -8,25 +8,25 @@ The showcase workflow is an inbound support email that hits a Mock Org DB throug
 
 Screenshots from Local Demo Mode (`./scripts/dev.sh`) at a 1440×900 viewport.
 
-**Workflow Builder** — six-step inbound email flow, templates, and JSON export.
+**Builder** — six-step inbound email flow, templates, and a step inspector. Workflow JSON stays behind **View JSON**.
 
-![Workflow Builder showing the six-step flow, templates, and JSON export](docs/screenshots/01-workflow-builder.png)
+![Builder showing the six-step flow, templates, and step inspector](docs/screenshots/01-workflow-builder.png)
 
-**Live Playground & Trace** — Enterprise High-Value Refund ($850) waiting in `pending_approval` with `REQUIRE_APPROVAL`, Guardrails allowed, Approve/Reject, tool calls, OpenTelemetry spans, and a draft reply.
+**Run & Approvals** — Enterprise High-Value Refund ($850) waiting in `pending_approval` with `REQUIRE_APPROVAL`, Guardrails allowed, Approve/Reject, and a draft reply. Tool calls and OpenTelemetry spans sit in **Execution Trace & OTel Spans**.
 
-![Live Playground after the $850 refund scenario, showing pending approval, policy, spans, and draft reply](docs/screenshots/02-live-playground-trace.png)
+![Run and Approvals after the $850 refund scenario, showing pending approval, policy, and draft reply](docs/screenshots/02-live-playground-trace.png)
 
-**Governance & Security** — Cedar policies, Guardrails toggles, and a live policy tester result.
+**Governance & Evals** — Cedar policies, Guardrails toggles, and a live policy tester result.
 
-![Governance and Security with Cedar policies, Guardrails toggles, and a policy tester ALLOW result](docs/screenshots/03-governance-security.png)
+![Governance and Evals with Cedar policies, Guardrails toggles, and a policy tester ALLOW result](docs/screenshots/03-governance-security.png)
 
-**Evals & Performance** — 100% gate pass, latency percentiles, and the per-case golden dataset table.
+**Evals & latency** — 100% gate pass, latency percentiles, and the per-case golden dataset table.
 
-![Evals and Performance showing 100% gate pass, latency percentiles, and per-case results](docs/screenshots/04-evals-performance.png)
+![Evals and latency showing 100% gate pass, latency percentiles, and per-case results](docs/screenshots/04-evals-performance.png)
 
-**Publish & Export** — validated AgentCore CLI and CDK deploy bundle.
+**Publish & Export** — validated AgentCore CLI and CDK deploy bundle, plus the MCP stdio command and `/mcp` HTTP URL.
 
-![Publish and Export after generating the deploy bundle](docs/screenshots/05-publish-export.png)
+![Publish and Export after generating the deploy bundle, including Connect via MCP](docs/screenshots/05-publish-export.png)
 
 ## Architecture
 
@@ -77,6 +77,51 @@ Or, if Docker is available:
 ```bash
 docker compose up --build
 ```
+
+## Connect to Grok Bot / Cursor via MCP
+
+The FastAPI process hosts a spec-compliant MCP server with stdio and Streamable HTTP transports.
+
+Stdio, from the repository root after installing `apps/api/requirements.txt`:
+
+```bash
+./scripts/run-mcp-stdio.sh
+# equivalent: python -m apps.api.mcp_server
+```
+
+HTTP, after `./scripts/dev.sh` or `docker compose up`:
+
+```text
+http://127.0.0.1:8000/mcp
+```
+
+If `MCP_API_KEY` is set, send `Authorization: Bearer <MCP_API_KEY>`.
+
+Cursor / Grok Bot stdio config:
+
+```json
+{
+  "mcpServers": {
+    "agentcore-studio": {
+      "command": "scripts/run-mcp-stdio.sh"
+    }
+  }
+}
+```
+
+HTTP config:
+
+```json
+{
+  "mcpServers": {
+    "agentcore-studio": {
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}
+```
+
+Tools: `list_email_scenarios`, `run_email_workflow`, `list_approvals`, `decide_approval`, `test_cedar_policy`, `run_evals`.
 
 The local path seeds customers, contracts, invoices, and tickets, then runs the five preset emails:
 
@@ -147,11 +192,10 @@ If you also deployed with `agentcore deploy`, remove those AgentCore CLI resourc
 
 ## Studio UI
 
-1. **Workflow Builder** — Trigger → Guardrails → Agent & Model → Gateway MCP Tools → Cedar Policy → Action, with JSON/YAML export
-2. **Live Playground & Trace** — five preset emails, span timeline, token count, guardrail verdict, Cedar decision, Approve/Reject
-3. **Governance & Security** — editable Cedar, guardrail toggles, live policy tester
-4. **Evals & Performance** — golden dataset, pass/fail diffs, p50/p95 latency
-5. **Publish & Export** — validated AgentCore + CDK bundle
+1. **Builder** — Trigger → Guardrails → Agent & Model → Gateway MCP Tools → Cedar Policy → Action, with a step inspector and JSON/YAML behind **View JSON**
+2. **Run & Approvals** — five preset emails, outcome card, Approve/Reject, pending queue, and a collapsed execution trace
+3. **Governance & Evals** — editable Cedar, guardrail toggles, live policy tester, golden dataset, and p50/p95 latency
+4. **Publish** — header action that opens the deploy bundle, AWS commands, and MCP connection details
 
 ## Tests and evals
 
@@ -168,7 +212,7 @@ CI fails if policy compliance is below 100% or quality is below 85%.
 
 ```text
 apps/web/                 Next.js Studio UI
-apps/api/                 FastAPI local runtime
+apps/api/                 FastAPI local runtime and Studio MCP server
 agentcore/agent/          Deployable AgentCore Runtime agent
 agentcore/mcp_server/     Mock Org DB MCP / Lambda tools
 agentcore/policies/       Cedar policies
@@ -176,7 +220,7 @@ agentcore/guardrails/     Bedrock Guardrails config
 infra/cdk/                AWS CDK stack
 evals/                    Golden dataset, evaluator, benchmark
 tests/                    pytest unit + integration
-scripts/                  dev.sh, deploy-aws.sh
+scripts/                  dev.sh, deploy-aws.sh, run-mcp-stdio.sh
 docs/screenshots/         Live Studio UI captures
 ```
 

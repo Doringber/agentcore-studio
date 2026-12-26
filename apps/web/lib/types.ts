@@ -1,4 +1,22 @@
-export type TabId = "workflow" | "playground" | "governance" | "evals" | "publish";
+export type SectionId = "builder" | "run" | "governance";
+
+export type McpInfo = {
+  name: string;
+  stdio_command: string;
+  stdio_module: string;
+  http_url: string;
+  auth: string;
+  tools: string[];
+};
+
+export type ApprovalItem = {
+  id: string;
+  status: string;
+  policy_decision: string;
+  email?: { subject?: string; from_email?: string };
+  refund?: { amount?: number };
+  created_at?: string;
+};
 
 export type PresetEmail = {
   id: string;

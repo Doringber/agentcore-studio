@@ -15,7 +15,6 @@ for path in (str(ROOT), str(API)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from app.config import settings  # noqa: E402
 from app.db import db_session, init_db  # noqa: E402
 from app.presets import PRESET_EMAILS  # noqa: E402
 from app.workflow import StudioRuntime  # noqa: E402
@@ -35,10 +34,8 @@ def percentile(values: list[float], pct: float) -> float:
 
 
 def run_benchmark_suite(iterations: int = 8) -> dict[str, Any]:
-    original_db = settings.db_path
     tmp = tempfile.TemporaryDirectory()
     db_path = Path(tmp.name) / "bench.db"
-    settings.db_path = str(db_path)
     try:
         init_db(db_path, reset=True)
         latencies: list[float] = []
@@ -69,7 +66,6 @@ def run_benchmark_suite(iterations: int = 8) -> dict[str, Any]:
         (out_dir / "benchmark.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
     finally:
-        settings.db_path = original_db
         tmp.cleanup()
 
 
