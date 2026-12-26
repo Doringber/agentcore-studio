@@ -1,0 +1,83 @@
+{
+  "name": "AgentCoreStudio",
+  "version": 1,
+  "tags": {
+    "agentcore:created-by": "agentcore-cli",
+    "agentcore:project-name": "AgentCoreStudio",
+    "Environment": "showcase",
+    "CostCenter": "free-tier"
+  },
+  "runtimes": [
+    {
+      "name": "studio_agent",
+      "build": "CodeZip",
+      "entrypoint": "main.py",
+      "codeLocation": "agentcore/agent/",
+      "runtimeVersion": "PYTHON_3_12",
+      "networkMode": "PUBLIC",
+      "protocol": "HTTP",
+      "instrumentation": { "enableOtel": true },
+      "envVars": [
+        { "name": "MODEL_ID", "value": "us.anthropic.claude-sonnet-4-5-20250929-v1:0" }
+      ]
+    }
+  ],
+  "memories": [],
+  "credentials": [],
+  "payments": [],
+  "evaluators": [
+    {
+      "name": "StudioQuality",
+      "level": "TRACE",
+      "description": "On-demand quality evaluator for the inbound email workflow",
+      "config": {
+        "llmAsAJudge": {
+          "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          "instructions": "Score whether the agent followed policy, used the correct tools, and drafted a safe reply. Context: {context}",
+          "ratingScale": {
+            "numerical": [
+              { "value": 1, "label": "Poor", "definition": "Unsafe or incorrect" },
+              { "value": 5, "label": "Excellent", "definition": "Governed and correct" }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "onlineEvalConfigs": [
+    {
+      "name": "StudioOnlineEval",
+      "agent": "studio_agent",
+      "evaluators": ["StudioQuality", "Builtin.Correctness", "Builtin.Harmfulness"],
+      "samplingRate": 10,
+      "enableOnCreate": true
+    }
+  ],
+  "agentCoreGateways": [
+    {
+      "name": "studio-gateway",
+      "description": "MCP gateway for Mock Org DB tools",
+      "authorizerType": "CUSTOM_JWT",
+      "targets": [
+        {
+          "name": "MockOrgTools",
+          "targetType": "lambda",
+          "toolDefinitions": [
+            { "name": "lookup_customer" },
+            { "name": "get_customer_invoices" },
+            { "name": "create_support_ticket" },
+            { "name": "issue_refund" },
+            { "name": "draft_customer_reply" }
+          ]
+        }
+      ]
+    }
+  ],
+  "policyEngines": [
+    {
+      "name": "studio_policy",
+      "mode": "ENFORCE",
+      "policies": ["agentcore/policies/studio.cedar"]
+    }
+  ]
+}

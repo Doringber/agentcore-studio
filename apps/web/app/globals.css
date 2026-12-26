@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: #0b0d10;
+  color: #e8edf5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+textarea,
+input,
+select {
+  background: #0b0d10;
+  border: 1px solid #232833;
+  color: #e8edf5;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
