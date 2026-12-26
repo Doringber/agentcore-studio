@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+cdk.out/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+data/*.db
+evals/output/
+.env
+.env.local
+agentcore/.cli/
+.venv/

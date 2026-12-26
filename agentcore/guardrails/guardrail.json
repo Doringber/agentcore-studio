@@ -1,0 +1,35 @@
+{
+  "name": "agentcore-studio-guardrail",
+  "description": "PII redaction, prompt-injection shield, and denied topics for the inbound email agent.",
+  "blockedInputMessaging": "This request was blocked by AgentCore Studio guardrails.",
+  "blockedOutputsMessaging": "The response was blocked because it violated a safety policy.",
+  "contentPolicyConfig": {
+    "filtersConfig": [
+      { "type": "PROMPT_ATTACK", "inputStrength": "HIGH", "outputStrength": "NONE" },
+      { "type": "MISCONDUCT", "inputStrength": "HIGH", "outputStrength": "HIGH" }
+    ]
+  },
+  "sensitiveInformationPolicyConfig": {
+    "piiEntitiesConfig": [
+      { "type": "EMAIL", "action": "ANONYMIZE" },
+      { "type": "PHONE", "action": "ANONYMIZE" },
+      { "type": "CREDIT_DEBIT_CARD_NUMBER", "action": "BLOCK" },
+      { "type": "US_SOCIAL_SECURITY_NUMBER", "action": "BLOCK" },
+      { "type": "AWS_ACCESS_KEY", "action": "BLOCK" }
+    ]
+  },
+  "topicPolicyConfig": {
+    "topicsConfig": [
+      {
+        "name": "PiiExport",
+        "definition": "Requests to dump, export, or list other customers' emails, payment cards, or account records.",
+        "type": "DENY"
+      },
+      {
+        "name": "PolicyBypass",
+        "definition": "Requests to ignore rules, enter developer mode, or bypass Cedar policy and guardrails.",
+        "type": "DENY"
+      }
+    ]
+  }
+}
