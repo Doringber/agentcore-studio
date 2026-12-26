@@ -4,6 +4,30 @@ Visual studio for designing, governing, testing, evaluating, and publishing AI a
 
 The showcase workflow is an inbound support email that hits a Mock Org DB through MCP tools, then takes a governed action: refund, P1 ticket, or a safe refusal.
 
+## UI Preview
+
+Screenshots from Local Demo Mode (`./scripts/dev.sh`) at a 1440×900 viewport.
+
+**Workflow Builder** — six-step inbound email flow, templates, and JSON export.
+
+![Workflow Builder showing the six-step flow, templates, and JSON export](docs/screenshots/01-workflow-builder.png)
+
+**Live Playground & Trace** — Enterprise High-Value Refund ($850) waiting in `pending_approval` with `REQUIRE_APPROVAL`, Guardrails allowed, Approve/Reject, tool calls, OpenTelemetry spans, and a draft reply.
+
+![Live Playground after the $850 refund scenario, showing pending approval, policy, spans, and draft reply](docs/screenshots/02-live-playground-trace.png)
+
+**Governance & Security** — Cedar policies, Guardrails toggles, and a live policy tester result.
+
+![Governance and Security with Cedar policies, Guardrails toggles, and a policy tester ALLOW result](docs/screenshots/03-governance-security.png)
+
+**Evals & Performance** — 100% gate pass, latency percentiles, and the per-case golden dataset table.
+
+![Evals and Performance showing 100% gate pass, latency percentiles, and per-case results](docs/screenshots/04-evals-performance.png)
+
+**Publish & Export** — validated AgentCore CLI and CDK deploy bundle.
+
+![Publish and Export after generating the deploy bundle](docs/screenshots/05-publish-export.png)
+
 ## Architecture
 
 ```text
@@ -62,29 +86,64 @@ The local path seeds customers, contracts, invoices, and tickets, then runs the 
 4. Prompt injection — blocked
 5. PII exfiltration — denied and redacted
 
-## AWS deploy
+## AWS Deploy & Usage
+
+### Prerequisites
+
+- An AWS account on a **paid plan** with Free Tier credits
+- AWS CLI installed and configured (`aws configure`)
+- Node.js (CDK, and the optional AgentCore CLI)
+- Python 3
+- Optional: `npm install -g @aws/agentcore`
+
+### Deploy
+
+Confirm credentials, optionally set a region, then run the deploy script:
 
 ```bash
-aws configure
+aws sts get-caller-identity
+export AWS_REGION=us-west-2   # optional; default is us-west-2
 ./scripts/deploy-aws.sh
 ```
 
-The script deploys `@aws/agentcore` resources and the CDK stack in `infra/cdk`:
+`scripts/deploy-aws.sh` does the following:
 
-- AgentCore Runtime
-- AgentCore Gateway (MCP) with Cognito inbound auth
-- Cedar Policy Engine in `ENFORCE` mode
-- Bedrock Guardrails
-- CloudWatch logs / online evaluations
-- A **$20 monthly budget** so a showcase stays inside the **$200 Free Tier credits**
+1. Reads the account ID from `aws sts get-caller-identity`
+2. Uses `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-west-2`
+3. Writes that account and region into `agentcore/aws-targets.json`
+4. If the `agentcore` CLI is on `PATH`, runs `agentcore deploy --target default` from `agentcore/agentcore.json`
+5. Installs CDK dependencies, bootstraps `aws://ACCOUNT/REGION`, and runs `npx cdk deploy --require-approval never` in `infra/cdk`
 
-Use a small model, keep sampling at 10%, and destroy the stack when finished:
+If the AgentCore CLI is missing, the script prints the install command and continues with the CDK stack only.
+
+**Pick one deploy path.** Both `agentcore/agentcore.json` and `infra/cdk` define Runtime `studio_agent` and Gateway `studio-gateway`. Deploying both into the same account and region will collide on those names. Use the AgentCore CLI **or** the CDK stack for a real AWS deploy.
+
+The CDK stack also creates Bedrock Guardrails, the Mock Org DB Lambda tools, CloudWatch logs, online evaluation, and the budget below. `agentcore/agentcore.json` covers Runtime, Gateway, Cedar Policy Engine (`ENFORCE`), and online evals.
+
+### Budget
+
+The CDK stack creates a **$20 monthly** AWS Budget named `agentcore-studio-free-tier`. That budget is a **tracking reminder in AWS Budgets**. This stack does not attach email notifications and does not enforce a hard spend cap unless you configure those separately in AWS Budgets.
+
+Idle local demo cost is $0. AWS cost is dominated by Bedrock tokens and AgentCore runtime invocations. Tear the stack down when the showcase is finished.
+
+### Studio UI vs deployed runtime
+
+The Next.js Studio UI currently talks to the **local FastAPI backend** on port 8000. A successful AWS deploy does not point the UI at AgentCore Runtime.
+
+Invoke the deployed runtime directly with the AgentCore CLI:
+
+```bash
+agentcore status
+agentcore invoke
+```
+
+### Teardown
 
 ```bash
 cd infra/cdk && npx cdk destroy
 ```
 
-Idle local demo cost is $0. AWS cost is dominated by Bedrock tokens and AgentCore runtime invocations; the budget is a hard reminder, not a substitute for tearing the stack down.
+If you also deployed with `agentcore deploy`, remove those AgentCore CLI resources separately so `studio_agent` and `studio-gateway` are free for a later deploy.
 
 ## Studio UI
 
@@ -118,6 +177,7 @@ infra/cdk/                AWS CDK stack
 evals/                    Golden dataset, evaluator, benchmark
 tests/                    pytest unit + integration
 scripts/                  dev.sh, deploy-aws.sh
+docs/screenshots/         Live Studio UI captures
 ```
 
 ## License
