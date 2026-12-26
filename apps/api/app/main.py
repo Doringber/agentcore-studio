@@ -15,6 +15,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+import aws_bridge
+
 from .config import repo_root, settings
 from .db import db_session, get_state, init_db, set_state
 from .guardrails import GuardrailConfig
@@ -141,7 +143,12 @@ def _startup() -> None:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "mode": settings.mode, "service": "agentcore-studio"}
+    return {
+        "ok": True,
+        "mode": aws_bridge.current_mode(),
+        "service": "agentcore-studio",
+        "execution_backend": aws_bridge.execution_backend(),
+    }
 
 
 @app.get("/api/presets")
@@ -174,15 +181,34 @@ def audit_log() -> dict[str, Any]:
 
 @app.post("/api/runs")
 def create_run(payload: EmailIn) -> dict[str, Any]:
+    email = payload.model_dump()
+    if aws_bridge.should_use_aws_workflow():
+        result = aws_bridge.run_email_workflow(email)
+        return aws_bridge.to_studio_run(result, email)
     with db_session() as conn:
         runtime = StudioRuntime(conn)
-        return runtime.run_email(payload.model_dump())
+        return runtime.run_email(email)
 
 
 @app.get("/api/runs")
 def list_runs() -> dict[str, Any]:
+    if aws_bridge.should_use_aws_approvals():
+        items = aws_bridge.list_approvals(status="all")
+        runs = [
+            {
+                "id": item.get("approval_id"),
+                "status": "pending_approval" if item.get("status") in {"pending", "pending_approval"} else item.get("status"),
+                "email": {"subject": item.get("subject"), "from_email": item.get("from_email")},
+                "refund": {"amount": item.get("amount")},
+                "policy_decision": item.get("policy_decision"),
+                "created_at": item.get("created_at"),
+                "execution_backend": aws_bridge.AWS_BACKEND,
+            }
+            for item in items
+        ]
+        return {"runs": runs, "execution_backend": aws_bridge.AWS_BACKEND}
     with db_session() as conn:
-        return {"runs": StudioRuntime(conn).list_runs()}
+        return {"runs": StudioRuntime(conn).list_runs(), "execution_backend": aws_bridge.LOCAL_BACKEND}
 
 
 @app.get("/api/runs/{run_id}")
@@ -196,6 +222,13 @@ def get_run(run_id: str) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/approve")
 def approve_run(run_id: str) -> dict[str, Any]:
+    if aws_bridge.current_mode() == "aws" and aws_bridge.approvals_table_name():
+        try:
+            decided = aws_bridge.decide_approval(run_id, "approve")
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        email = {"from_email": "", "subject": "", "body": ""}
+        return aws_bridge.to_studio_run(decided, email)
     with db_session() as conn:
         try:
             return StudioRuntime(conn).approve(run_id)
@@ -205,6 +238,16 @@ def approve_run(run_id: str) -> dict[str, Any]:
 
 @app.post("/api/runs/{run_id}/reject")
 def reject_run(run_id: str) -> dict[str, Any]:
+    if aws_bridge.current_mode() == "aws" and aws_bridge.approvals_table_name():
+        try:
+            decided = aws_bridge.decide_approval(run_id, "reject")
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        email = {"from_email": "", "subject": "", "body": ""}
+        mapped = aws_bridge.to_studio_run(decided, email)
+        mapped["status"] = "rejected"
+        mapped["policy_decision"] = "DENY"
+        return mapped
     with db_session() as conn:
         try:
             return StudioRuntime(conn).reject(run_id)
@@ -328,9 +371,11 @@ def publish() -> dict[str, Any]:
             "workflow": workflow,
             "guardrails": runtime.guardrails.to_dict(),
             "cli": [
+                "./scripts/deploy-aws.sh",
+                "cd infra/cdk && npx cdk deploy --require-approval never",
+                "# Optional CLI-only path (distinct resource names):",
                 "npm install -g @aws/agentcore",
                 "agentcore deploy --target default",
-                "cd infra/cdk && npx cdk deploy --require-approval never",
             ],
             "share": {
                 "title": "AgentCore Studio showcase",
@@ -407,6 +452,10 @@ def mcp_info() -> dict[str, Any]:
         "stdio_module": "python -m apps.api.mcp_server",
         "http_url": f"{public_url}/mcp",
         "auth": "bearer" if os.environ.get("MCP_API_KEY", "").strip() else "none",
+        "mode": aws_bridge.current_mode(),
+        "execution_backend": aws_bridge.AWS_BACKEND
+        if aws_bridge.should_use_aws_workflow()
+        else aws_bridge.LOCAL_BACKEND,
         "tools": [
             "list_email_scenarios",
             "run_email_workflow",

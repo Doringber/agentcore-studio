@@ -9,7 +9,7 @@
   },
   "runtimes": [
     {
-      "name": "studio_agent",
+      "name": "studio_agent_cli",
       "build": "CodeZip",
       "entrypoint": "main.py",
       "codeLocation": "agentcore/agent/",
@@ -47,7 +47,7 @@
   "onlineEvalConfigs": [
     {
       "name": "StudioOnlineEval",
-      "agent": "studio_agent",
+      "agent": "studio_agent_cli",
       "evaluators": ["StudioQuality", "Builtin.Correctness", "Builtin.Harmfulness"],
       "samplingRate": 10,
       "enableOnCreate": true
@@ -55,7 +55,7 @@
   ],
   "agentCoreGateways": [
     {
-      "name": "studio-gateway",
+      "name": "studio-gateway-cli",
       "description": "MCP gateway for Mock Org DB tools",
       "authorizerType": "CUSTOM_JWT",
       "targets": [
@@ -75,7 +75,7 @@
   ],
   "policyEngines": [
     {
-      "name": "studio_policy",
+      "name": "studio_policy_cli",
       "mode": "ENFORCE",
       "policies": ["agentcore/policies/studio.cedar"]
     }

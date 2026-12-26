@@ -8,6 +8,7 @@ import { aws_bedrock as bedrock } from "aws-cdk-lib";
 import { aws_bedrockagentcore as agentcore } from "aws-cdk-lib";
 import { Construct } from "constructs";
 import guardrail from "../../../agentcore/guardrails/guardrail.json";
+import { createEmailWorkflow } from "./email-workflow";
 
 export class AgentCoreStudioStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -29,7 +30,7 @@ export class AgentCoreStudioStack extends cdk.Stack {
       topicPolicyConfig: guardrail.topicPolicyConfig,
     });
 
-    new bedrock.CfnGuardrailVersion(this, "StudioGuardrailVersion", {
+    const guardrailVersion = new bedrock.CfnGuardrailVersion(this, "StudioGuardrailVersion", {
       guardrailIdentifier: guardrailResource.attrGuardrailId,
       description: "Initial showcase version",
     });
@@ -186,8 +187,17 @@ export class AgentCoreStudioStack extends cdk.Stack {
       },
     });
 
+    const workflow = createEmailWorkflow(this, {
+      guardrailId: guardrailResource.attrGuardrailId,
+      guardrailVersion: guardrailVersion.attrVersion,
+      runtimeArn: runtime.agentRuntimeArn,
+      gatewayUrl: gateway.gatewayUrl ?? "",
+    });
+
     new cdk.CfnOutput(this, "GatewayUrl", { value: gateway.gatewayUrl ?? "pending" });
     new cdk.CfnOutput(this, "RuntimeArn", { value: runtime.agentRuntimeArn });
     new cdk.CfnOutput(this, "GuardrailId", { value: guardrailResource.attrGuardrailId });
+    new cdk.CfnOutput(this, "StateMachineArn", { value: workflow.stateMachine.stateMachineArn });
+    new cdk.CfnOutput(this, "ApprovalsTableName", { value: workflow.approvalsTable.tableName });
   }
 }

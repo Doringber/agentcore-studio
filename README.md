@@ -52,13 +52,29 @@ Action / Human approval  ── auto-complete, PENDING_APPROVAL, or deny
 Observability + Evaluations  ── OpenTelemetry spans, golden dataset, latency percentiles
 ```
 
+AWS mode runs the same inbound email path on a Standard Step Functions state machine, `agentcore-studio-email-workflow`:
+
+```text
+ApplyGuardrails
+    → EvaluateAndLookup (AgentCore Runtime / Gateway MCP + Cedar)
+    → PolicyDecisionChoice
+         ├─ BLOCK              → RejectBlockedEmail → RecordAuditAndMetrics
+         ├─ REQUIRE_APPROVAL   → WaitForHumanApproval (.waitForTaskToken)
+         │                         → ExecuteApprovedAction → RecordAuditAndMetrics
+         └─ ALLOW              → ExecuteApprovedAction → RecordAuditAndMetrics
+```
+
+`WaitForHumanApproval` stores the Step Functions `taskToken`, email metadata, and proposed refund in DynamoDB table `agentcore-studio-approvals`. MCP `list_approvals` reads that table. MCP `decide_approval` resumes the paused execution with `SendTaskSuccess` or `SendTaskFailure`.
+
 | Layer | Local demo (`docker compose up` / `./scripts/dev.sh`) | AWS mode |
 | --- | --- | --- |
 | Runtime | FastAPI + governed planner | AgentCore Runtime + Strands Agents |
+| Orchestration | In-process FastAPI workflow | Step Functions `waitForTaskToken` |
 | Tools | SQLite Mock Org DB via local MCP gateway | AgentCore Gateway + Lambda MCP tools |
 | Identity | Studio principal with scoped permissions | Cognito OAuth2 / AgentCore Identity |
 | Policy | Cedar-style default-deny engine | AgentCore Policy Engine (Cedar) |
 | Safety | Local guardrails | Bedrock Guardrails |
+| Approvals | SQLite run records | DynamoDB `agentcore-studio-approvals` |
 | Telemetry | In-process OpenTelemetry spans | CloudWatch + ADOT |
 | Evals | `evals/run_evals.py` | AgentCore Evaluations |
 
@@ -123,6 +139,8 @@ HTTP config:
 
 Tools: `list_email_scenarios`, `run_email_workflow`, `list_approvals`, `decide_approval`, `test_cedar_policy`, `run_evals`.
 
+`GET /health` and the MCP workflow tools include `execution_backend`: `local-demo` or `aws-step-functions`. After a CDK deploy, export the stack outputs and set `AGENTCORE_MODE=aws` so Grok Bot's MCP server starts a real Step Functions execution, polls for `completed` / `pending_approval` / `blocked`, and resumes human approval with the stored task token.
+
 The local path seeds customers, contracts, invoices, and tickets, then runs the five preset emails:
 
 1. VIP duplicate charge ($120) — auto refund
@@ -151,19 +169,34 @@ export AWS_REGION=us-west-2   # optional; default is us-west-2
 ./scripts/deploy-aws.sh
 ```
 
-`scripts/deploy-aws.sh` does the following:
+`scripts/deploy-aws.sh` uses **CDK as the single default path**:
 
 1. Reads the account ID from `aws sts get-caller-identity`
 2. Uses `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-west-2`
-3. Writes that account and region into `agentcore/aws-targets.json`
-4. If the `agentcore` CLI is on `PATH`, runs `agentcore deploy --target default` from `agentcore/agentcore.json`
-5. Installs CDK dependencies, bootstraps `aws://ACCOUNT/REGION`, and runs `npx cdk deploy --require-approval never` in `infra/cdk`
+3. Writes that account and region into `agentcore/aws-targets.json` for the optional CLI path
+4. Installs CDK dependencies, bootstraps `aws://ACCOUNT/REGION`, and runs `npx cdk deploy --require-approval never` in `infra/cdk`
+5. Prints the exact environment exports from stack outputs
 
-If the AgentCore CLI is missing, the script prints the install command and continues with the CDK stack only.
+The CDK stack deploys Runtime `studio_agent`, Gateway `studio-gateway`, Bedrock Guardrails, Mock Org DB Lambda tools, the Step Functions state machine, DynamoDB approvals table, CloudWatch logs, online evaluation, and the budget below in one stack.
 
-**Pick one deploy path.** Both `agentcore/agentcore.json` and `infra/cdk` define Runtime `studio_agent` and Gateway `studio-gateway`. Deploying both into the same account and region will collide on those names. Use the AgentCore CLI **or** the CDK stack for a real AWS deploy.
+After deploy, copy the printed exports, for example:
 
-The CDK stack also creates Bedrock Guardrails, the Mock Org DB Lambda tools, CloudWatch logs, online evaluation, and the budget below. `agentcore/agentcore.json` covers Runtime, Gateway, Cedar Policy Engine (`ENFORCE`), and online evals.
+```bash
+export AGENTCORE_MODE=aws
+export STEP_FUNCTIONS_STATE_MACHINE_ARN=arn:aws:states:...:stateMachine:agentcore-studio-email-workflow
+export APPROVALS_TABLE_NAME=agentcore-studio-approvals
+export AGENTCORE_RUNTIME_ARN=arn:aws:bedrock-agentcore:...
+```
+
+Then restart the API or MCP server. `run_email_workflow` starts a real execution, `list_approvals` reads DynamoDB, and `decide_approval` calls `SendTaskSuccess` / `SendTaskFailure`.
+
+**Optional CLI-only path.** `agentcore/agentcore.json` is a standalone AgentCore CLI deploy. It uses distinct names `studio_agent_cli`, `studio-gateway-cli`, and `studio_policy_cli`, so it does not collide with the CDK resources. The default deploy script does not run the CLI. To use the CLI path on purpose:
+
+```bash
+npm install -g @aws/agentcore
+DEPLOY_AGENTCORE_CLI=1 ./scripts/deploy-aws.sh
+# or: agentcore deploy --target default
+```
 
 ### Budget
 
@@ -173,14 +206,9 @@ Idle local demo cost is $0. AWS cost is dominated by Bedrock tokens and AgentCor
 
 ### Studio UI vs deployed runtime
 
-The Next.js Studio UI currently talks to the **local FastAPI backend** on port 8000. A successful AWS deploy does not point the UI at AgentCore Runtime.
+The Next.js Studio UI talks to the FastAPI backend on port 8000. With the default `AGENTCORE_MODE=local`, that backend stays in Local Demo Mode. After you export the CDK outputs and set `AGENTCORE_MODE=aws`, the same API and MCP server execute against Step Functions and the approvals table.
 
-Invoke the deployed runtime directly with the AgentCore CLI:
-
-```bash
-agentcore status
-agentcore invoke
-```
+You can also invoke the deployed runtime with the AgentCore CLI after an optional CLI deploy (`studio_agent_cli`).
 
 ### Teardown
 
@@ -188,7 +216,7 @@ agentcore invoke
 cd infra/cdk && npx cdk destroy
 ```
 
-If you also deployed with `agentcore deploy`, remove those AgentCore CLI resources separately so `studio_agent` and `studio-gateway` are free for a later deploy.
+If you also deployed the optional CLI path, remove `studio_agent_cli` and `studio-gateway-cli` separately. Those names stay distinct from the CDK Runtime and Gateway.
 
 ## Studio UI
 
@@ -217,7 +245,7 @@ agentcore/agent/          Deployable AgentCore Runtime agent
 agentcore/mcp_server/     Mock Org DB MCP / Lambda tools
 agentcore/policies/       Cedar policies
 agentcore/guardrails/     Bedrock Guardrails config
-infra/cdk/                AWS CDK stack
+infra/cdk/                AWS CDK stack (Runtime, Gateway, Step Functions, approvals)
 evals/                    Golden dataset, evaluator, benchmark
 tests/                    pytest unit + integration
 scripts/                  dev.sh, deploy-aws.sh, run-mcp-stdio.sh

@@ -8,5 +8,6 @@ new AgentCoreStudioStack(app, "AgentCoreStudioStack", {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION || "us-west-2",
   },
-  description: "AgentCore Studio showcase: Runtime, Gateway, Identity, Cedar, Guardrails, Observability, Evaluations",
+  description:
+    "AgentCore Studio showcase: Runtime, Gateway, Identity, Cedar, Guardrails, Step Functions, Observability, Evaluations",
 });
