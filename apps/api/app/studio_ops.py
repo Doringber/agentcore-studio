@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import aws_bridge
+
 from .db import db_session, init_db
 from .presets import PRESET_EMAILS
 from .workflow import StudioRuntime
@@ -61,6 +63,7 @@ def _summarize_run(run: dict[str, Any]) -> dict[str, Any]:
         "reply_subject": reply.get("subject"),
         "refund": run.get("refund"),
         "ticket": run.get("ticket"),
+        "execution_backend": aws_bridge.LOCAL_BACKEND,
     }
 
 
@@ -89,12 +92,16 @@ def run_email_workflow(
             "subject": subject,
             "body": body,
         }
+    if aws_bridge.should_use_aws_workflow():
+        return aws_bridge.run_email_workflow(email)
     with db_session() as conn:
         run = StudioRuntime(conn).run_email(email)
     return _summarize_run(run)
 
 
 def list_approvals(status: str = "pending") -> list[dict[str, Any]]:
+    if aws_bridge.should_use_aws_approvals():
+        return aws_bridge.list_approvals(status=status)
     ensure_db()
     wanted = (status or "pending").lower()
     with db_session() as conn:
@@ -120,12 +127,15 @@ def list_approvals(status: str = "pending") -> list[dict[str, Any]]:
                 "from_email": email.get("from_email"),
                 "amount": (run.get("refund") or {}).get("amount"),
                 "created_at": run.get("created_at"),
+                "execution_backend": aws_bridge.LOCAL_BACKEND,
             }
         )
     return items
 
 
 def decide_approval(approval_id: str, decision: str, note: str | None = None) -> dict[str, Any]:
+    if aws_bridge.current_mode() == "aws" and aws_bridge.approvals_table_name():
+        return aws_bridge.decide_approval(approval_id=approval_id, decision=decision, note=note)
     ensure_db()
     choice = (decision or "").strip().lower()
     if choice not in {"approve", "reject"}:
@@ -147,6 +157,7 @@ def decide_approval(approval_id: str, decision: str, note: str | None = None) ->
     summary = _summarize_run(result)
     summary["decision"] = choice
     summary["note"] = note
+    summary["execution_backend"] = aws_bridge.LOCAL_BACKEND
     return summary
 
 

@@ -32,3 +32,6 @@ jobs:
       - name: Type-check CDK
         working-directory: infra/cdk
         run: npm install && npx tsc --noEmit
+      - name: Synthesize CDK
+        working-directory: infra/cdk
+        run: npx cdk synth --quiet
