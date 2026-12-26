@@ -59,10 +59,13 @@ def test_policy_tester_and_mcp(tmp_path: Path):
         ).json()
         assert deny["decision"] == "DENY"
 
-        listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()
+        listed = client.post("/api/gateway/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()
         names = {tool["name"] for tool in listed["result"]["tools"]}
         assert "lookup_customer" in names
         assert "issue_refund" in names
+        info = client.get("/api/mcp/info").json()
+        assert info["http_url"].endswith("/mcp")
+        assert "run_email_workflow" in info["tools"]
 
 
 def test_evals_gate(tmp_path: Path):

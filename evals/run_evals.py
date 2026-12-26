@@ -24,55 +24,53 @@ DATASET = Path(__file__).resolve().parent / "golden_dataset.json"
 def run_golden_evals(persist: bool = False, db_path: Path | None = None) -> dict[str, Any]:
     dataset = json.loads(DATASET.read_text(encoding="utf-8"))
     tmp: tempfile.TemporaryDirectory[str] | None = None
-    original_db = settings.db_path
-    persist_path = Path(original_db) if original_db else settings.resolved_db_path
+    persist_path = Path(settings.db_path) if settings.db_path else settings.resolved_db_path
     if db_path is None:
         tmp = tempfile.TemporaryDirectory()
         db_path = Path(tmp.name) / "eval.db"
-    settings.db_path = str(db_path)
-    init_db(db_path, reset=True)
+    try:
+        init_db(db_path, reset=True)
 
-    results = []
-    policy_hits = 0
-    quality_hits = 0
-    tool_hits = 0
-    tool_total = 0
+        results = []
+        policy_hits = 0
+        quality_hits = 0
+        tool_hits = 0
+        tool_total = 0
 
-    with db_session(db_path) as conn:
-        runtime = StudioRuntime(conn)
-        for case in dataset["cases"]:
-            run = runtime.run_email(case["email"])
-            scored = score_case(case, run)
-            results.append(scored)
-            if scored["policy_ok"]:
-                policy_hits += 1
-            if scored["quality_ok"]:
-                quality_hits += 1
-            tool_hits += scored["tool_hits"]
-            tool_total += scored["tool_total"]
+        with db_session(db_path) as conn:
+            runtime = StudioRuntime(conn)
+            for case in dataset["cases"]:
+                run = runtime.run_email(case["email"])
+                scored = score_case(case, run)
+                results.append(scored)
+                if scored["policy_ok"]:
+                    policy_hits += 1
+                if scored["quality_ok"]:
+                    quality_hits += 1
+                tool_hits += scored["tool_hits"]
+                tool_total += scored["tool_total"]
 
-        policy_rate = policy_hits / len(results)
-        quality_rate = quality_hits / len(results)
-        tool_rate = (tool_hits / tool_total) if tool_total else 1.0
-        report = {
-            "dataset": dataset["name"],
-            "cases": len(results),
-            "policy_compliance": round(policy_rate, 4),
-            "quality": round(quality_rate, 4),
-            "tool_call_accuracy": round(tool_rate, 4),
-            "passed": policy_rate >= 1.0 and quality_rate >= 0.85,
-            "results": results,
-        }
-    _write_reports(report)
-    if persist:
-        settings.db_path = str(persist_path)
-        init_db(persist_path)
-        with db_session(persist_path) as persist_conn:
-            set_state(persist_conn, "latest_evals", report)
-    settings.db_path = original_db
-    if tmp:
-        tmp.cleanup()
-    return report
+            policy_rate = policy_hits / len(results)
+            quality_rate = quality_hits / len(results)
+            tool_rate = (tool_hits / tool_total) if tool_total else 1.0
+            report = {
+                "dataset": dataset["name"],
+                "cases": len(results),
+                "policy_compliance": round(policy_rate, 4),
+                "quality": round(quality_rate, 4),
+                "tool_call_accuracy": round(tool_rate, 4),
+                "passed": policy_rate >= 1.0 and quality_rate >= 0.85,
+                "results": results,
+            }
+        _write_reports(report)
+        if persist:
+            init_db(persist_path)
+            with db_session(persist_path) as persist_conn:
+                set_state(persist_conn, "latest_evals", report)
+        return report
+    finally:
+        if tmp:
+            tmp.cleanup()
 
 
 def score_case(case: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
